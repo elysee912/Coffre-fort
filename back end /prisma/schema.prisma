@@ -1,0 +1,227 @@
+// Schéma complet : dossier médical + utilisateurs + coffre-fort + audit
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  admin
+  doctor
+  patient
+}
+
+enum DocumentType {
+  ANALYSE
+  RADIOLOGIE
+  ORDONNANCE
+  COMPTE_RENDU
+  CERTIFICAT
+  AUTRE
+}
+
+enum AuditStatus {
+  success
+  failure
+}
+
+// ───────── Utilisateurs ─────────
+model User {
+  id           String   @id @default(uuid())
+  username     String   @unique
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         UserRole @default(doctor)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  medecinId  Int?     @unique
+  medecin    Medecin? @relation(fields: [medecinId], references: [id_medecin])
+
+  patientId  Int?     @unique
+  patient    Patient? @relation(fields: [patientId], references: [id_patient])
+
+  uploadedDocuments Document[] @relation("UploadedBy")
+  auditLogs         AuditLog[]
+}
+
+// ───────── Patient ─────────
+model Patient {
+  id_patient       Int      @id @default(autoincrement())
+  nom              String
+  prenom           String
+  date_naissance   DateTime?
+  email            String?
+  adresse          String?   @db.Text
+  numero_telephone String?
+  code_acces       String    @unique @default(cuid())
+  actif            Boolean   @default(true)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  dossier_medical  DossierMedical?
+  versions_dossier VersionDossier[]
+  medecins         Medecin[]        @relation("PatientMedecin")
+  documents        Document[]
+  user             User?
+}
+
+// ───────── DossierMedical ─────────
+model DossierMedical {
+  id_dossier    Int      @id @default(autoincrement())
+  date_creation DateTime @default(now())
+  antecedent    String?  @db.Text
+  allergies     String?  @db.Text
+  observation   String?  @db.Text
+
+  patient    Patient @relation(fields: [id_patient], references: [id_patient], onDelete: Cascade)
+  id_patient Int     @unique
+
+  consultations    Consultation[]
+  hospitalisations Hospitalisation[]
+  versions         VersionDossier[]
+  historiques      HistoriqueDossier[]
+}
+
+model VersionDossier {
+  id_version Int      @id @default(autoincrement())
+  date       DateTime @default(now())
+  contenu    String   @db.Text
+
+  dossier    DossierMedical @relation(fields: [id_dossier], references: [id_dossier], onDelete: Cascade)
+  id_dossier Int
+
+  patient    Patient @relation(fields: [id_patient], references: [id_patient], onDelete: Cascade)
+  id_patient Int
+}
+
+model Hospitalisation {
+  id_hospitalisation Int       @id @default(autoincrement())
+  date_entree        DateTime
+  date_sortie        DateTime?
+  motif              String?   @db.Text
+
+  dossier    DossierMedical @relation(fields: [id_dossier], references: [id_dossier], onDelete: Cascade)
+  id_dossier Int
+}
+
+model Consultation {
+  id_consultation   Int      @id @default(autoincrement())
+  date_consultation DateTime @default(now())
+  diagnostic        String?  @db.Text
+  remarques         String?  @db.Text
+
+  dossier    DossierMedical @relation(fields: [id_dossier], references: [id_dossier], onDelete: Cascade)
+  id_dossier Int
+
+  medecin    Medecin @relation(fields: [id_medecin], references: [id_medecin])
+  id_medecin Int
+
+  examens     Examen[]
+  ordonnances Ordonnance[]
+  historiques HistoriqueDossier[]
+}
+
+model Ordonnance {
+  id_ordonnance   Int      @id @default(autoincrement())
+  date_ordonnance DateTime @default(now())
+  contenu         String?  @db.Text
+
+  consultation    Consultation @relation(fields: [id_consultation], references: [id_consultation], onDelete: Cascade)
+  id_consultation Int
+}
+
+model Examen {
+  id_examen   Int      @id @default(autoincrement())
+  type_examen String?
+  date_examen DateTime @default(now())
+  resultats   String?  @db.Text
+
+  consultation    Consultation @relation(fields: [id_consultation], references: [id_consultation], onDelete: Cascade)
+  id_consultation Int
+
+  medecin    Medecin @relation(fields: [id_medecin], references: [id_medecin])
+  id_medecin Int
+}
+
+model Medecin {
+  id_medecin Int     @id @default(autoincrement())
+  nom        String
+  prenom     String
+  specialite String?
+  telephone  String?
+  email      String?
+
+  consultations Consultation[]
+  examens       Examen[]
+  patients      Patient[]      @relation("PatientMedecin")
+  user          User?
+}
+
+model HistoriqueDossier {
+  id_historique   Int      @id @default(autoincrement())
+  date            DateTime @default(now())
+  type            String?
+  ancienne_valeur String?  @db.Text
+  nouvelle_valeur String?  @db.Text
+
+  dossier    DossierMedical @relation(fields: [id_dossier], references: [id_dossier], onDelete: Cascade)
+  id_dossier Int
+
+  consultation    Consultation? @relation(fields: [id_consultation], references: [id_consultation], onDelete: SetNull)
+  id_consultation Int?
+}
+
+// ───────── Coffre-fort : Documents ─────────
+model Document {
+  id           String       @id @default(uuid())
+  name         String
+  type         DocumentType @default(AUTRE)
+  mimeType     String
+  sizeBytes    Int
+  storagePath  String
+  iv           String
+  authTag      String
+  encrypted    Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+
+  patient     Patient? @relation(fields: [patientId], references: [id_patient], onDelete: SetNull)
+  patientId   Int?
+
+  uploadedBy  User?   @relation("UploadedBy", fields: [uploadedById], references: [id])
+  uploadedById String?
+}
+
+// ───────── Audit ─────────
+model AuditLog {
+  id        String      @id @default(uuid())
+  date      DateTime    @default(now())
+  action    String
+  resource  String?
+  ip        String?
+  status    AuditStatus @default(success)
+  details   String?     @db.Text
+
+  user      User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  userId    String?
+  userLabel String?
+
+  @@index([date])
+  @@index([action])
+  @@index([userId])
+}
+
+// ───────── Alertes système ─────────
+model SystemAlert {
+  id        String   @id @default(uuid())
+  date      DateTime @default(now())
+  level     String
+  title     String
+  message   String?  @db.Text
+  resolved  Boolean  @default(false)
+}
